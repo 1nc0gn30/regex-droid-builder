@@ -31,7 +31,7 @@
     "@context": "https://schema.org",
     "@graph": [
       {
-        "@type": "WebApplication",
+        "@type": ["WebApplication", "SoftwareApplication"],
         "name": "Regex Droid Studio",
         "url": "https://regexdroid.nullai.tech",
         "applicationCategory": "DeveloperApplication",
@@ -196,7 +196,7 @@
       font-size: 0.75rem;
       font-weight: 500;
     }
-    .pro-badge {
+    .open-badge {
       font-size: 11px;
       font-weight: 700;
       padding: 3px 8px;
@@ -713,7 +713,7 @@
       <div class="brand-icon">◈</div>
       <span>Regex Droid Studio</span>
       <span class="badge">v2.5.0 · Sovereign Client-Side</span>
-      <span class="pro-badge" id="licenseBadge" style="background: rgba(16,185,129,0.15); color: #10B981; border: 1px solid #10B981;">✦ 100% UNLOCKED</span>
+      <span class="open-badge" id="openAccessBadge" style="background: rgba(16,185,129,0.15); color: #10B981; border: 1px solid #10B981;">✦ 100% UNLOCKED</span>
     </div>
     <div class="header-actions">
       <button class="btn-icon" onclick="toggleTheme()">◐ Theme</button>
@@ -1337,24 +1337,6 @@ plainstring</textarea>
     }
 
     // 100% Free Open Access Invariant
-    function isLicensed() {
-      return true;
-    }
-
-    function updateLicenseUI() {
-      const badge = document.getElementById('licenseBadge') || document.getElementById('headerProBadge');
-      if (badge) {
-        badge.textContent = '✦ 100% UNLOCKED';
-        badge.style.background = 'rgba(16,185,129,0.15)';
-        badge.style.color = '#10B981';
-        badge.style.border = '1px solid #10B981';
-      }
-    }
-
-    window.openLicenseModal = function() {};
-    window.closeLicenseModal = function() {};
-    window.activateLicenseKey = function() {};
-
     function showToast(msg) {
       let toast = document.getElementById('toast');
       if (!toast) {
@@ -1373,7 +1355,6 @@ plainstring</textarea>
     // Init
     loadPresets();
     handlePatternChange();
-    updateLicenseUI();
   </script>
 
   <div id="toast" class="toast">Action completed!</div>
