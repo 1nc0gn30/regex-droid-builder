@@ -160,8 +160,105 @@ def _cors_origin(handler) -> str:
     return origin if origin and _is_local_origin(origin) else "http://127.0.0.1"
 
 
+_TRUSTED_HOSTS = ("127.0.0.1", "localhost", "::1")
+_MAX_BODY_BYTES = 1_048_576  # 1 MiB cap on JSON request bodies.
+
+
+class _BadRequest(Exception):
+    """Malformed request (bad Content-Length or JSON body) → HTTP 400."""
+
+
+class _BodyTooLarge(Exception):
+    """Oversized request body → HTTP 413."""
+
+
+def _is_trusted_host(value) -> bool:
+    """True only for loopback Host headers (DNS-rebinding guard)."""
+    if not value:
+        return False
+    host = str(value).split("@")[-1].split(",")[0].strip()
+    if host.startswith("["):
+        hostname = host[1:].split("]")[0]
+    else:
+        try:
+            import ipaddress as _ip
+            if _ip.ip_address(host).is_loopback:
+                return True
+        except ValueError:
+            hostname = host.split(":")[0].strip().lower()
+    return hostname in _TRUSTED_HOSTS
+
+
 class RegexHTTPHandler(BaseHTTPRequestHandler):
     """HTTP Request Handler for Studio Web UI and REST API."""
+
+    server_version = "RegexDroid"
+    sys_version = ""
+
+    def _deny_non_loopback_host(self) -> bool:
+        """Reject DNS-rebinding style Host headers with 403. True when denied."""
+        if not _is_trusted_host(self.headers.get("Host", "")):
+            body = b'{"error": "Forbidden: non-loopback Host header"}'
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        return False
+
+    def _send_security_headers(self) -> None:
+        """Loopback-hardened security headers on every response.
+
+        No X-Frame-Options on purpose: it cannot express an allowlist and
+        SAMEORIGIN would break the first-party Studio embed on :3000. The
+        CSP frame-ancestors allowlist below is the enforced policy.
+        NOTE: script/style 'unsafe-inline' covers this page's own first-party
+        preset catalog + init scripts + presentational attributes (audited: no
+        eval, no remote code, no external fetches — all scripts same-origin).
+        Google Fonts allowlisted for the Google Sans / Roboto Mono / Roboto
+        webfonts.
+        """
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "img-src 'self' data: blob:; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+            "frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000 http://127.0.0.1:* http://localhost:*; "
+            "base-uri 'self'; "
+            "object-src 'none'"
+        )
+
+    def end_headers(self) -> None:
+        self._send_security_headers()
+        super().end_headers()
+
+    def _read_json_body(self) -> Dict[str, Any]:
+        """Read and parse incoming JSON request body (1 MiB cap; errors raise)."""
+        raw_len = (self.headers.get("Content-Length", "0") or "0").split(",")[0].strip()
+        try:
+            content_len = int(raw_len) if raw_len else 0
+        except ValueError:
+            raise _BadRequest("Invalid Content-Length")
+        if content_len < 0:
+            raise _BadRequest("Invalid Content-Length")
+        if content_len > _MAX_BODY_BYTES:
+            raise _BodyTooLarge("Payload Too Large")
+        if content_len == 0:
+            return {}
+        raw = self.rfile.read(content_len).decode("utf-8", errors="replace")
+        if not raw.strip():
+            return {}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as e:
+            raise _BadRequest(f"Invalid JSON payload: {e}")
+        return data if isinstance(data, dict) else {}
 
     def _set_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", _cors_origin(self))
@@ -178,11 +275,15 @@ class RegexHTTPHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_OPTIONS(self) -> None:
+        if self._deny_non_loopback_host():
+            return
         self.send_response(204)
         self._set_cors_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
+        if self._deny_non_loopback_host():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -201,8 +302,7 @@ class RegexHTTPHandler(BaseHTTPRequestHandler):
 
         elif path == "/api/diagnostics":
             self._send_json({
-                "platform": sys.platform,
-                "python": sys.version,
+                "service": "regex-droid-builder",
                 "presets_catalog_size": len(PRESETS),
                 "status": "HEALTHY"
             })
@@ -248,7 +348,8 @@ class RegexHTTPHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self) -> None:
-
+        if self._deny_non_loopback_host():
+            return
         if not _is_local_origin(self.headers.get("Origin")):
 
             self.send_error(403, "Cross-origin request blocked")
@@ -257,13 +358,13 @@ class RegexHTTPHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        length = int(self.headers.get("Content-Length", 0))
-        raw_body = self.rfile.read(length) if length > 0 else b"{}"
-
         try:
-            body = json.loads(raw_body.decode("utf-8"))
-        except Exception:
-            self._send_json({"error": "Invalid JSON"}, status=400)
+            body = self._read_json_body()
+        except _BodyTooLarge as e:
+            self._send_json({"error": str(e)}, status=413)
+            return
+        except _BadRequest as e:
+            self._send_json({"error": str(e)}, status=400)
             return
 
         pattern = body.get("pattern", "")
