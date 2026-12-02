@@ -718,6 +718,7 @@
     <div class="header-actions">
       <button class="btn-icon" onclick="toggleTheme()">◐ Theme</button>
       <button class="btn-icon" onclick="copyRegex()">✦ Copy Pattern</button>
+      <button class="btn-icon" id="btn-share-link" type="button" title="Copy shareable pattern link">⧉ Share Link</button>
       <button class="btn-icon" onclick="copyCode()">▣ Copy Code</button>
       <a href="https://buy.stripe.com/3cIfZg27PdKo2D64Ocfw40X" target="_blank" rel="noopener noreferrer" class="btn-icon" style="color: #D4AF37; text-decoration: none; display: inline-flex; align-items: center;">☕ Buy Us a Coffee</a>
     </div>
@@ -804,6 +805,7 @@ plainstring</textarea>
     </main>
   </div>
 
+  <script src="regex_share.js"></script>
   <script>
     // Curated Presets Catalog (100% In-Memory)
     const PRESETS = [
@@ -1355,6 +1357,66 @@ plainstring</textarea>
     // Init
     loadPresets();
     handlePatternChange();
+
+    // Shareable pattern links (?pattern=&flags=&lang=). Prefill only — pure client-side render.
+    function buildShareLink() {
+      const q = (typeof RegexShare !== 'undefined') ? RegexShare.buildRegexQuery({
+        pattern: document.getElementById('pattern-input').value,
+        flags: currentFlags,
+        lang: activeLang
+      }) : '';
+      return window.location.origin + window.location.pathname + q;
+    }
+    function applySharedView() {
+      if (window.__regexViewConsumed || typeof RegexShare === 'undefined') return;
+      window.__regexViewConsumed = true;
+      const v = RegexShare.parseRegexView(window.location.search || '');
+      if (!v) return;
+      if (v.pattern) document.getElementById('pattern-input').value = v.pattern;
+      if (typeof v.flags === 'string') {
+        currentFlags = '';
+        document.querySelectorAll('.flag-btn').forEach(b => b.classList.remove('active'));
+        for (const ch of v.flags) {
+          if ('ims'.includes(ch) && !currentFlags.includes(ch)) {
+            currentFlags += ch;
+            const el = document.getElementById('flag-' + ch);
+            if (el) el.classList.add('active');
+          }
+        }
+      }
+      if (v.lang) {
+        activeLang = v.lang;
+        showLang(v.lang);
+      }
+      handlePatternChange();
+    }
+    function fallbackCopyShareLink(link, done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = link;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) { /* clipboard unavailable; link still built */ }
+      if (done) done();
+    }
+    const btnShareLink = document.getElementById('btn-share-link');
+    if (btnShareLink) {
+      btnShareLink.addEventListener('click', () => {
+        const link = buildShareLink();
+        const done = () => showToast('Pattern link copied to clipboard!');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopyShareLink(link, done));
+        } else {
+          fallbackCopyShareLink(link, done);
+        }
+      });
+    }
+    try { applySharedView(); } catch (e) { /* default pattern already loaded */ }
   </script>
 
   <div id="toast" class="toast">Action completed!</div>
